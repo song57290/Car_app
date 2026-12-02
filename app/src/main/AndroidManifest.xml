@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+  <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
+  <!-- 연결 시 실행할 앱을 고르려면 설치된 앱 목록을 볼 수 있어야 한다 -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.LAUNCHER"/>
+    </intent>
+  </queries>
+  <application android:label="차량 음악 리모컨" android:theme="@style/AppTheme">
+    <activity android:name=".MainActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <provider android:name=".PhotoProvider" android:authorities="com.example.carremote.photos"
+        android:exported="false" android:grantUriPermissions="true"/>
+    <!-- 시스템 방송(보호된 액션)만 받으므로 exported=true여도 다른 앱이 흉내 낼 수 없다 -->
+    <receiver android:name=".BtReceiver" android:exported="true">
+      <intent-filter>
+        <action android:name="android.bluetooth.device.action.ACL_CONNECTED"/>
+        <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED"/>
+      </intent-filter>
+    </receiver>
+    <service android:name=".OverlayService" android:exported="false"
+        android:foregroundServiceType="specialUse|location">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="floating media remote overlay"/>
+    </service>
+  </application>
+</manifest>

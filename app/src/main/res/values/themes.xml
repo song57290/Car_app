@@ -1,0 +1,18 @@
+<resources>
+  <style name="AppTheme" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+    <item name="android:windowBackground">@color/bg</item>
+    <item name="android:statusBarColor">@color/bg</item>
+    <item name="android:navigationBarColor">@color/bg</item>
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+  </style>
+  <!-- 앱 카드와 같은 모양의 대화상자 -->
+  <style name="AppDialog" parent="android:Theme.DeviceDefault.Light.Dialog.Alert">
+    <item name="android:windowBackground">@drawable/dialog_bg</item>
+    <item name="android:textColorPrimary">@color/text</item>
+    <item name="android:textColorSecondary">@color/muted</item>
+    <item name="android:textColorHint">@color/muted</item>
+    <item name="android:textColorAlertDialogListItem">@color/text</item>
+    <item name="android:colorAccent">#2563EB</item>
+  </style>
+</resources>
