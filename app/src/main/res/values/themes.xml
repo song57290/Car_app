@@ -5,6 +5,7 @@
     <item name="android:navigationBarColor">@color/bg</item>
     <item name="android:windowLightStatusBar">true</item>
     <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:colorAccent">@color/accent</item>
   </style>
   <!-- 앱 카드와 같은 모양의 대화상자 -->
   <style name="AppDialog" parent="android:Theme.DeviceDefault.Light.Dialog.Alert">

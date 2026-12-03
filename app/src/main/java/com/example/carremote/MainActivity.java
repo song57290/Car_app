@@ -12,6 +12,9 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.graphics.Outline;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.location.Location;
@@ -22,32 +25,49 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.text.format.DateUtils;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.WindowManager;
+import android.widget.BaseAdapter;
+import android.widget.ListView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 
 public class MainActivity extends Activity implements LocationListener {
   private static final long GPS_INTERVAL_MS = 5000; // 주차 위치만 필요하니 자주 받을 필요 없다
   private static final int REQ_PHOTO = 10;
-  private static final int GREEN = 0xFF16A34A, GRAY = 0xFF6B7280, BLUE = 0xFF2563EB, PURPLE = 0xFF7C3AED;
+  // iOS 시스템 색 (라이트 기준). 버튼 글자는 흰색이라 회색은 조금 어둡게 잡았다.
+  private static final int GRAY = 0xFF636366, BLUE = 0xFF007AFF, PURPLE = 0xFF5856D6, RED = 0xFFFF3B30;
+  private static final int SEPARATOR = 0x3C8E8E93;
   private static final int[] PANEL_COLS = {1, 2, 3, 6};
   private static final String[] PANEL_LABELS = {"세로 한 줄", "2열 × 3줄", "3열 × 2줄", "가로 한 줄"};
+  private static final int OPACITY_MIN = 0;
   private int cBg, cCard, cText, cMuted; // 폰의 라이트/다크 설정에 따라 res/values(-night)에서 결정
   private LinearLayout parkedList;
   private TextView status;
-  private Button carBtn, musicBtn, navBtn, layoutBtn;
+  private TextView carBtn, musicBtn, navBtn, layoutBtn, panelBtn; // 행 오른쪽에 붙는 현재 값
+  private ScrollView mainPage, settingsPage;
+  private final Map<ResolveInfo, Drawable> appIcons = new HashMap<>(); // 앱 선택 목록의 아이콘과 이름 캐시
+  private final Map<ResolveInfo, String> appLabels = new HashMap<>();
   private Location last;
   private String pendingPhotoKey; // 카메라 앱에서 돌아오기 전까지 어느 차 사진을 찍는 중인지
 
@@ -63,49 +83,81 @@ public class MainActivity extends Activity implements LocationListener {
     LinearLayout root = column();
     int pad = Ui.dp(this, 20);
     root.setPadding(pad, Ui.dp(this, 24), pad, pad); // 상태바 높이는 아래 insets로 따로 더한다
-    root.addView(text("차량 도우미", 26, cText, true));
+    root.addView(text("차량 도우미", 34, cText, true));
 
     parkedList = column();
     root.addView(parkedList);
 
-    LinearLayout here = card();
-    here.addView(text("현재 위치", 14, cMuted, false));
-    status = text("위치 대기 중…", 16, cText, false);
-    here.addView(status);
-    here.addView(button("지금 위치를 주차 위치로 저장", GRAY, 52, v -> saveParked()));
-    root.addView(here);
+    status = text("위치 대기 중…", 14, cMuted, false); // 위치 상태는 저장 행의 부제목으로 보여 준다
+    LinearLayout saveTitle = column();
+    saveTitle.addView(text("주차 위치로 저장", 17, cAccent(), false));
+    saveTitle.addView(status);
+    root.addView(section("현재 위치"));
+    root.addView(group(row(saveTitle, null, v -> saveParked())));
 
-    LinearLayout auto = card();
-    auto.addView(text("자동화", 14, cMuted, false));
-    carBtn = button("", PURPLE, 56, v -> manageCars());
-    auto.addView(carBtn);
-    musicBtn = button("", GRAY, 52, v -> pickLaunchApp(Parked.MUSIC_PKG, "연결되면 재생할 음악 앱"));
-    auto.addView(musicBtn);
-    navBtn = button("", GRAY, 52, v -> pickLaunchApp(Parked.NAV_PKG, "연결되면 실행할 앱"));
-    auto.addView(navBtn);
-    root.addView(auto);
+    root.addView(section("리모컨"));
+    root.addView(group(
+        row(text("리모컨 켜기", 17, cAccent(), false), null, v -> startRemote()),
+        row(text("리모컨 끄기", 17, RED, false), null,
+            v -> stopService(new Intent(this, OverlayService.class)))));
 
-    LinearLayout remote = card();
-    remote.addView(text("리모컨", 14, cMuted, false));
-    layoutBtn = button("", GRAY, 56, v -> pickLayout());
-    remote.addView(layoutBtn);
-    LinearLayout row = new LinearLayout(this);
-    row.addView(rowButton("리모컨 켜기", BLUE, false, v -> startRemote()));
-    row.addView(rowButton("리모컨 끄기", GRAY, true,
-        v -> stopService(new Intent(this, OverlayService.class))));
-    remote.addView(row);
-    root.addView(remote);
+    LinearLayout settingsGroup = group(navRow(text("설정", 17, cText, false), null, v -> showSettings(true)));
+    LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(-1, -2);
+    settingsParams.topMargin = Ui.dp(this, 20); // 위 리모컨 카드와 붙지 않게 띄운다
+    root.addView(settingsGroup, settingsParams);
 
-    ScrollView scroll = new ScrollView(this);
-    scroll.setBackgroundColor(cBg);
-    scroll.setFillViewport(true);
+    LinearLayout settings = column();
+    settings.setPadding(pad, Ui.dp(this, 24), pad, pad);
+    // iOS 내비게이션 바의 뒤로 버튼처럼 누르는 영역을 넉넉히 잡는다
+    LinearLayout back = new LinearLayout(this); // 큰 ‹ 기호와 글자를 따로 그려 기호를 키운다
+    back.setGravity(Gravity.CENTER_VERTICAL);
+    back.setMinimumHeight(Ui.dp(this, 48));
+    back.setPadding(0, 0, Ui.dp(this, 16), 0);
+    back.setBackground(Ui.pressable(this, 0x00000000, 10));
+    back.setOnClickListener(v -> showSettings(false));
+    TextView backChevron = text("‹", 36, cAccent(), true);
+    backChevron.setPadding(0, 0, 0, Ui.dp(this, 6)); // 기호 글자 상자가 커서 아래로 쳐져 보여서 위로 올린다
+    back.addView(backChevron);
+    TextView backWord = text("뒤로", 19, cAccent(), false);
+    backWord.setPadding(Ui.dp(this, 4), 0, 0, 0); // ‹와 글자가 붙어 보이지 않게 띄운다
+    back.addView(backWord);
+    settings.addView(back);
+    settings.addView(text("설정", 34, cText, true));
+
+    carBtn = value("");
+    musicBtn = value("");
+    navBtn = value("");
+    settings.addView(section("자동화"));
+    settings.addView(group(
+        navRow(text("내 차 블루투스", 17, cText, false), carBtn, v -> manageCars()),
+        navRow(text("연결되면 재생할 앱", 17, cText, false), musicBtn,
+            v -> pickLaunchApp(Parked.MUSIC_PKG, "연결되면 재생할 음악 앱")),
+        navRow(text("연결되면 실행할 앱", 17, cText, false), navBtn,
+            v -> pickLaunchApp(Parked.NAV_PKG, "연결되면 실행할 앱"))));
+
+    layoutBtn = value("");
+    panelBtn = value("");
+    settings.addView(section("리모컨 패널"));
+    settings.addView(group(
+        navRow(text("버튼 배치", 17, cText, false), layoutBtn, v -> pickLayout()),
+        navRow(text("패널 버튼 앱", 17, cText, false), panelBtn,
+            v -> pickLaunchApp(Parked.PANEL_PKG, "패널 버튼으로 열 앱")),
+        opacityRow("배경 투명도", true),
+        opacityRow("버튼 투명도", false)));
+
+    mainPage = scrollOf(root);
+    settingsPage = scrollOf(settings);
+    settingsPage.setVisibility(View.GONE);
+    FrameLayout content = new FrameLayout(this);
+    content.setBackgroundColor(cBg);
     // Android 15+는 앱이 상태바·내비게이션 바 밑까지 그려지므로 그 높이만큼 비워 준다
-    scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+    content.setOnApplyWindowInsetsListener((v, insets) -> {
       v.setPadding(0, insets.getSystemWindowInsetTop(), 0, insets.getSystemWindowInsetBottom());
       return insets;
     });
-    scroll.addView(root);
-    setContentView(scroll);
+    content.addView(mainPage);
+    content.addView(settingsPage);
+    setContentView(content);
 
     requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
         Manifest.permission.POST_NOTIFICATIONS}, 0);
@@ -173,6 +225,7 @@ public class MainActivity extends Activity implements LocationListener {
     if (cars.size() <= 1) { // 어느 차인지 물을 필요 없음
       Parked.save(this, Parked.defaultKey(this), last);
       refreshParked();
+      Toast.makeText(this, "주차 위치를 저장했어요", Toast.LENGTH_SHORT).show();
       return;
     }
     cars.add(Parked.MANUAL);
@@ -181,6 +234,7 @@ public class MainActivity extends Activity implements LocationListener {
     new AlertDialog.Builder(this, R.style.AppDialog).setTitle("어느 차의 주차 위치인가요?").setItems(names, (d, i) -> {
       Parked.save(this, cars.get(i), last);
       refreshParked();
+      Toast.makeText(this, "주차 위치를 저장했어요", Toast.LENGTH_SHORT).show();
     }).show();
   }
 
@@ -220,7 +274,7 @@ public class MainActivity extends Activity implements LocationListener {
     Bitmap bmp = photo.exists() ? Ui.decode(photo, 1080) : null;
     if (bmp != null) card.addView(photoView(bmp, photo));
 
-    card.addView(button("🚶 내 차 찾아가기", GREEN, 64,
+    card.addView(button("🚶 내 차 찾아가기", BLUE, 56,
         v -> startActivity(new Intent(Intent.ACTION_VIEW, Parked.routeUri(this, key)))));
     LinearLayout row = new LinearLayout(this);
     row.addView(rowButton("📝 메모", GRAY, false, v -> editNote(key)));
@@ -316,9 +370,9 @@ public class MainActivity extends Activity implements LocationListener {
 
   private void refreshCarButton() {
     Set<String> cars = Parked.cars(this);
-    carBtn.setText(cars.isEmpty() ? "🚗 내 차 블루투스 선택"
-        : cars.size() == 1 ? "🚗 " + Parked.carName(this, cars.iterator().next()) + " · 자동 실행"
-        : "🚗 내 차 " + cars.size() + "대 · 자동 실행");
+    carBtn.setText(cars.isEmpty() ? "선택 안 함"
+        : cars.size() == 1 ? Parked.carName(this, cars.iterator().next())
+        : cars.size() + "대");
   }
 
   private void manageCars() {
@@ -384,8 +438,9 @@ public class MainActivity extends Activity implements LocationListener {
   }
 
   private void refreshAutomationButtons() {
-    musicBtn.setText("🎵 연결되면 재생할 음악 앱 · " + appLabelOrNone(Parked.MUSIC_PKG));
-    navBtn.setText("🧭 연결되면 실행할 앱 · " + appLabelOrNone(Parked.NAV_PKG));
+    musicBtn.setText(appLabelOrNone(Parked.MUSIC_PKG));
+    navBtn.setText(appLabelOrNone(Parked.NAV_PKG));
+    panelBtn.setText(appLabelOrNone(Parked.PANEL_PKG));
   }
 
   private String appLabelOrNone(String prefKey) {
@@ -405,20 +460,120 @@ public class MainActivity extends Activity implements LocationListener {
   private void pickLaunchApp(String prefKey, String title) {
     PackageManager pm = getPackageManager();
     Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-    List<String[]> apps = new ArrayList<>(); // {이름, 패키지}
-    for (ResolveInfo ri : pm.queryIntentActivities(launcher, 0)) {
-      apps.add(new String[]{ri.loadLabel(pm).toString(), ri.activityInfo.packageName});
+    List<ResolveInfo> all = new ArrayList<>(pm.queryIntentActivities(launcher, 0));
+    all.sort((a, b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+    all.add(0, null); // 맨 위는 "사용 안 함"
+    List<ResolveInfo> shown = new ArrayList<>(all);
+    String current = remotePrefs().getString(prefKey, null); // 지금 골라 둔 앱은 체크로 표시한다
+    BaseAdapter adapter = new BaseAdapter() {
+      @Override public int getCount() { return shown.size(); }
+      @Override public Object getItem(int i) { return shown.get(i); }
+      @Override public long getItemId(int i) { return i; }
+      @Override public View getView(int i, View convertView, ViewGroup parent) {
+        return appRow(shown.get(i), pm, current);
+      }
+    };
+    ListView list = new ListView(this);
+    list.setAdapter(adapter);
+    list.setDivider(new ColorDrawable(SEPARATOR));
+    list.setDividerHeight(Ui.dp(this, 1));
+    int chosenIndex = 0; // 지금 골라 둔 앱이 보이도록 목록을 그 위치까지 내린다
+    for (int i = 0; i < shown.size(); i++) {
+      ResolveInfo ri = shown.get(i);
+      if (ri == null ? current == null : ri.activityInfo.packageName.equals(current)) chosenIndex = i;
     }
-    apps.sort((a, b) -> a[0].compareToIgnoreCase(b[0]));
-    apps.add(0, new String[]{"사용 안 함", null});
-    String[] names = new String[apps.size()];
-    for (int i = 0; i < names.length; i++) names[i] = apps.get(i)[0];
-    new AlertDialog.Builder(this, R.style.AppDialog).setTitle(title).setItems(names, (d, i) -> {
+    int scrollTo = chosenIndex;
+    list.post(() -> list.setSelectionFromTop(scrollTo, 0));
+
+    EditText search = new EditText(this);
+    search.setHint("앱 검색");
+    search.setSingleLine(true);
+    search.setTextColor(cText);
+    search.setHintTextColor(cMuted);
+    search.setBackground(Ui.roundBg(this, cBg, 10));
+    int side = Ui.dp(this, 16);
+    search.setPadding(side, Ui.dp(this, 10), side, Ui.dp(this, 10));
+    search.addTextChangedListener(new TextWatcher() {
+      @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+      @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+        String query = s.toString().trim().toLowerCase();
+        shown.clear();
+        for (ResolveInfo ri : all) {
+          if (ri == null ? query.isEmpty() : ri.loadLabel(pm).toString().toLowerCase().contains(query)) {
+            shown.add(ri);
+          }
+        }
+        adapter.notifyDataSetChanged();
+      }
+      @Override public void afterTextChanged(Editable s) {}
+    });
+
+    LinearLayout body = column();
+    body.setPadding(side, Ui.dp(this, 20), side, 0);
+    body.addView(text(title, 20, cText, true)); // 제목을 본문에 넣어 검색 칸과의 간격을 직접 잡는다
+    LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(-1, -2);
+    searchParams.topMargin = Ui.dp(this, 16);
+    searchParams.bottomMargin = Ui.dp(this, 12);
+    body.addView(search, searchParams);
+    int listHeight = getResources().getDisplayMetrics().heightPixels / 2; // 화면 절반 높이로 넉넉하게 보여 준다
+    body.addView(list, new LinearLayout.LayoutParams(-1, listHeight));
+    AlertDialog dialog = new AlertDialog.Builder(this, R.style.AppDialog).setView(body).create();
+    list.setOnItemClickListener((parent, view, i, id) -> {
+      ResolveInfo picked = shown.get(i);
       SharedPreferences.Editor e = remotePrefs().edit();
-      if (apps.get(i)[1] == null) e.remove(prefKey); else e.putString(prefKey, apps.get(i)[1]);
+      if (picked == null) e.remove(prefKey); else e.putString(prefKey, picked.activityInfo.packageName);
       e.apply();
       refreshAutomationButtons();
-    }).show();
+      Toast.makeText(this, (picked == null ? "사용 안 함" : picked.loadLabel(pm).toString()) + " 선택됨",
+          Toast.LENGTH_SHORT).show();
+      dialog.dismiss();
+    });
+    dialog.show();
+    dialog.getWindow().setGravity(Gravity.CENTER); // 기기에 따라 아래쪽에 붙어 떠서, 화면 가운데에 고정한다
+    int dialogWidth = getResources().getDisplayMetrics().widthPixels * 9 / 10;
+    dialog.getWindow().setLayout(dialogWidth, WindowManager.LayoutParams.WRAP_CONTENT);
+  }
+
+  // 목록 한 줄: 모양을 맞춘 아이콘 + 이름. "사용 안 함"(ri가 null)은 빈 칸 아이콘.
+  private LinearLayout appRow(ResolveInfo ri, PackageManager pm, String current) {
+    LinearLayout r = new LinearLayout(this);
+    r.setGravity(Gravity.CENTER_VERTICAL);
+    r.setMinimumHeight(Ui.dp(this, 64));
+    int side = Ui.dp(this, 4);
+    r.setPadding(side, Ui.dp(this, 8), side, Ui.dp(this, 8));
+    ImageView icon = new ImageView(this);
+    int size = Ui.dp(this, 40);
+    icon.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+    icon.setBackground(Ui.roundBg(this, 0x1F8E8E93, 10));
+    icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    icon.setOutlineProvider(new ViewOutlineProvider() { // 앱마다 제각각인 아이콘 모양을 둥근 사각형으로 통일
+      @Override public void getOutline(View v, Outline outline) {
+        outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Ui.dp(MainActivity.this, 10));
+      }
+    });
+    icon.setClipToOutline(true);
+    if (ri != null) {
+      icon.setImageDrawable(appIcons.computeIfAbsent(ri, k -> k.loadIcon(pm))); // 스크롤마다 다시 읽지 않도록 저장해 둔다
+    } else { // "사용 안 함"은 X 아이콘으로 표시
+      icon.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
+      icon.setColorFilter(cMuted);
+      icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+    }
+    TextView label = text(ri == null ? "사용 안 함" : appLabels.computeIfAbsent(ri, k -> k.loadLabel(pm).toString()),
+        17, cText, false);
+    label.setPadding(Ui.dp(this, 16), 0, 0, 0);
+    r.addView(icon);
+    r.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+    boolean selected = ri == null ? current == null : ri.activityInfo.packageName.equals(current);
+    if (selected) { // 고른 앱은 파란 배경과 굵은 글자, 체크로 한눈에 보이게 한다
+      r.setBackground(Ui.roundBg(this, 0x1A007AFF, 12));
+      label.setTextColor(cAccent());
+      label.setTypeface(null, Typeface.BOLD);
+      TextView check = text("✓", 20, cAccent(), true);
+      check.setPadding(0, 0, Ui.dp(this, 14), 0); // 체크를 오른쪽 가장자리에서 안쪽으로 띄운다
+      r.addView(check);
+    }
+    return r;
   }
 
   // ---- 리모컨 ----
@@ -430,7 +585,7 @@ public class MainActivity extends Activity implements LocationListener {
   }
 
   private void refreshLayoutButton() {
-    layoutBtn.setText("🎛 배치 · " + PANEL_LABELS[layoutIndex()]);
+    layoutBtn.setText(PANEL_LABELS[layoutIndex()]);
   }
 
   private void pickLayout() {
@@ -441,6 +596,54 @@ public class MainActivity extends Activity implements LocationListener {
           refreshLayoutButton();
           d.dismiss();
         }).show();
+  }
+
+  // 투명도 슬라이더. 0%까지 내려갈 수 있고, 최소 제한은 두지 않는다.
+  private LinearLayout opacityRow(String title, boolean background) {
+    LinearLayout line = new LinearLayout(this);
+    line.setGravity(Gravity.CENTER_VERTICAL);
+    line.setMinimumHeight(Ui.dp(this, 52));
+    int side = Ui.dp(this, 16);
+    line.setPadding(side, 0, side, 0);
+    line.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+    TextView valueLabel = text("", 14, cMuted, false);
+    SeekBar slider = new SeekBar(this);
+    slider.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+    slider.setMax(100 - OPACITY_MIN);
+    slider.setProgress((background ? OverlayService.bgOpacity(this) : OverlayService.btnOpacity(this)) - OPACITY_MIN);
+    slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+      @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+        if (background) OverlayService.setBgOpacity(MainActivity.this, progress + OPACITY_MIN);
+        else OverlayService.setBtnOpacity(MainActivity.this, progress + OPACITY_MIN);
+        if (OverlayService.instance != null) OverlayService.instance.applyOpacity();
+        valueLabel.setText(progress + OPACITY_MIN + "%");
+      }
+      @Override public void onStartTrackingTouch(SeekBar s) {}
+      @Override public void onStopTrackingTouch(SeekBar s) {}
+    });
+    line.addView(text(title, 17, cText, false));
+    line.addView(slider);
+    line.addView(valueLabel);
+    valueLabel.setText(slider.getProgress() + OPACITY_MIN + "%");
+    return line;
+  }
+
+  // 메인 화면과 설정 화면을 번갈아 보여 준다
+  private void showSettings(boolean show) {
+    mainPage.setVisibility(show ? View.GONE : View.VISIBLE);
+    settingsPage.setVisibility(show ? View.VISIBLE : View.GONE);
+  }
+
+  @Override public void onBackPressed() {
+    if (settingsPage.getVisibility() == View.VISIBLE) showSettings(false);
+    else super.onBackPressed();
+  }
+
+  private ScrollView scrollOf(View page) {
+    ScrollView scroll = new ScrollView(this);
+    scroll.setFillViewport(true);
+    scroll.addView(page);
+    return scroll;
   }
 
   private void startRemote() {
@@ -459,6 +662,67 @@ public class MainActivity extends Activity implements LocationListener {
 
   // ---- UI 헬퍼 ----
 
+  private int cAccent() {
+    return getColor(R.color.accent);
+  }
+
+  // ---- iOS 스타일 목록: 섹션 제목, 흰 카드 하나에 든 행들, 구분선 ----
+
+  private TextView value(String s) {
+    TextView t = text(s, 17, cMuted, false);
+    t.setPadding(0, 0, Ui.dp(this, 8), 0);
+    return t;
+  }
+
+  private TextView section(String s) {
+    TextView t = text(s, 13, cMuted, false);
+    t.setPadding(Ui.dp(this, 16), Ui.dp(this, 24), 0, Ui.dp(this, 6));
+    return t;
+  }
+
+  private LinearLayout group(View... rows) {
+    LinearLayout g = column();
+    g.setBackground(Ui.roundBg(this, cCard, 12));
+    for (int i = 0; i < rows.length; i++) {
+      if (i > 0) g.addView(separator());
+      g.addView(rows[i]);
+    }
+    return g;
+  }
+
+  private View separator() {
+    View v = new View(this);
+    v.setBackgroundColor(SEPARATOR);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 1));
+    lp.leftMargin = Ui.dp(this, 16);
+    v.setLayoutParams(lp);
+    return v;
+  }
+
+  // 왼쪽 제목, 오른쪽 값. l이 있으면 누를 수 있다.
+  private LinearLayout row(View title, View trailing, View.OnClickListener l) {
+    LinearLayout r = new LinearLayout(this);
+    r.setGravity(Gravity.CENTER_VERTICAL);
+    r.setMinimumHeight(Ui.dp(this, 52));
+    int side = Ui.dp(this, 16);
+    r.setPadding(side, 0, side, 0);
+    r.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+    if (trailing != null) r.addView(trailing);
+    if (l != null) {
+      r.setBackground(Ui.pressable(this, 0x00000000, 0));
+      r.setOnClickListener(l);
+      Ui.addPressEffect(r);
+    }
+    return r;
+  }
+
+  // 누르면 설정 화면이 열리거나 목록이 나오는 행. 오른쪽에 ›를 붙인다.
+  private LinearLayout navRow(TextView title, View trailing, View.OnClickListener l) {
+    LinearLayout r = row(title, trailing, l);
+    r.addView(text("›", 22, cMuted, false));
+    return r;
+  }
+
   private LinearLayout column() {
     LinearLayout l = new LinearLayout(this);
     l.setOrientation(LinearLayout.VERTICAL);
@@ -469,7 +733,7 @@ public class MainActivity extends Activity implements LocationListener {
     LinearLayout c = column();
     int pad = Ui.dp(this, 20);
     c.setPadding(pad, pad, pad, pad);
-    c.setBackground(Ui.roundBg(this, cCard, 24));
+    c.setBackground(Ui.roundBg(this, cCard, 12));
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
     lp.topMargin = Ui.dp(this, 20);
     c.setLayoutParams(lp);
@@ -489,13 +753,15 @@ public class MainActivity extends Activity implements LocationListener {
     Button btn = new Button(this);
     btn.setText(label);
     btn.setAllCaps(false);
-    btn.setTextSize(18);
+    btn.setTextSize(17);
+    btn.setTypeface(null, Typeface.BOLD);
     btn.setTextColor(Color.WHITE);
     btn.setBackground(Ui.pressable(this, color, 16));
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Ui.dp(this, heightDp));
     lp.topMargin = Ui.dp(this, 12);
     btn.setLayoutParams(lp);
     btn.setOnClickListener(l);
+    Ui.addPressEffect(btn);
     return btn;
   }
 

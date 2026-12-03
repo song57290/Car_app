@@ -12,10 +12,13 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -27,22 +30,39 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class OverlayService extends Service implements LocationListener {
   private static final long GPS_INTERVAL_MS = 5000;
   private static final String COLS = "cols";
+  private static final String BG_OPACITY = "bgOpacity";
+  private static final String BTN_OPACITY = "btnOpacity";
+  private static final long PLAY_STATE_SETTLE_MS = 300;
   private static final long PLAY_DELAY_MS = 3000;
   private static final long NAV_DELAY_MS = 1500;
   static volatile OverlayService instance; // BtReceiver·MainActivity가 같은 프로세스에서 호출
-  private String currentCar; // 이 리모컨을 켠 차의 블루투스 MAC. 수동으로 켰으면 null
   private Location last;
   private WindowManager wm;
   private WindowManager.LayoutParams lp;
   private LinearLayout bar;
   private AudioManager audio;
+  private ImageView playPauseKey; // 재생 중이면 일시정지 그림, 멈춰 있으면 재생 그림
+  private GradientDrawable barBackground; // 패널 배경. 투명도는 여기에만 준다
+  private final Handler playHandler = new Handler(Looper.getMainLooper());
+  // 음악이 재생되거나 멈출 때마다 재생 버튼 모양을 바꾼다
+  private final AudioManager.AudioPlaybackCallback playbackCallback = new AudioManager.AudioPlaybackCallback() {
+    @Override public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+      // 시스템 재생 상태가 반영되기 전에 읽으면 예전 값이 나오므로 잠깐 기다렸다가 읽는다
+      playHandler.postDelayed(OverlayService.this::refreshPlayIcon, PLAY_STATE_SETTLE_MS);
+    }
+  };
 
   /** 패널의 열 수. 버튼 6개를 이 열 수로 나눠 배치한다 (1=세로, 2=2열×3줄, 3=3열×2줄, 6=가로). */
   static int columns(Context c) {
@@ -53,11 +73,28 @@ public class OverlayService extends Service implements LocationListener {
     c.getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).edit().putInt(COLS, cols).apply();
   }
 
+  /** 패널 배경 투명도(%). 100이 불투명. */
+  static int bgOpacity(Context c) {
+    return c.getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).getInt(BG_OPACITY, 100);
+  }
+
+  /** 버튼 투명도(%). 100이 불투명. */
+  static int btnOpacity(Context c) {
+    return c.getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).getInt(BTN_OPACITY, 100);
+  }
+
+  static void setBgOpacity(Context c, int percent) {
+    c.getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).edit().putInt(BG_OPACITY, percent).apply();
+  }
+
+  static void setBtnOpacity(Context c, int percent) {
+    c.getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).edit().putInt(BTN_OPACITY, percent).apply();
+  }
+
   @Override public IBinder onBind(Intent i) { return null; }
 
   @Override public int onStartCommand(Intent i, int flags, int id) {
     if (i != null && i.hasExtra("car")) {
-      currentCar = i.getStringExtra("car");
       onCarConnected();
     }
     if (bar != null) return START_STICKY;
@@ -78,6 +115,7 @@ public class OverlayService extends Service implements LocationListener {
     instance = this;
 
     audio = getSystemService(AudioManager.class);
+    audio.registerAudioPlaybackCallback(playbackCallback, playHandler);
     wm = getSystemService(WindowManager.class);
     lp = new WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -110,7 +148,7 @@ public class OverlayService extends Service implements LocationListener {
     if (music != null) {
       launch(music);
       // 차 스피커로 소리 경로가 잡히고 앱이 뜰 때까지 잠깐 걸려서 기다렸다가 재생 신호를 보낸다
-      handler.postDelayed(() -> playIn(music), PLAY_DELAY_MS);
+      handler.postDelayed(() -> sendMediaKey(music, KeyEvent.KEYCODE_MEDIA_PLAY), PLAY_DELAY_MS);
     }
     String nav = sp.getString(Parked.NAV_PKG, null);
     if (nav != null) { // 음악 앱이 먼저 뜨고 네비가 그 위에 오도록 조금 늦춘다
@@ -125,13 +163,20 @@ public class OverlayService extends Service implements LocationListener {
     startActivity(launch);
   }
 
-  // 마지막에 쓴 앱이 아니라 고른 앱에만 '재생' 키를 보낸다. 재생 키는 이미 재생 중이어도 안전하다(멈추지 않음).
+  // 고른 앱에만 미디어 키를 보낸다. 시스템이 활성으로 본 다른 앱으로 키가 가는 것을 막는다.
   // shortcut: 미디어 버튼 신호를 받는 앱에서만 동작, 안 받는 앱이면 앱만 열림 — 필요하면 앱 열기 후 직접 재생 유도
-  private void playIn(String pkg) {
+  private void sendMediaKey(String pkg, int code) {
     for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
       sendBroadcast(new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(pkg)
-          .putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(action, KeyEvent.KEYCODE_MEDIA_PLAY)));
+          .putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(action, code)));
     }
+  }
+
+  // 음악 앱을 고른 경우 그 앱에만, 아니면 시스템 방식으로 재생/일시정지 키를 보낸다
+  private void togglePlayPause() {
+    String music = getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).getString(Parked.MUSIC_PKG, null);
+    if (music == null) media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+    else sendMediaKey(music, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
   }
 
   // ---- 패널 ----
@@ -146,6 +191,7 @@ public class OverlayService extends Service implements LocationListener {
   private void addBar() {
     bar = buildBar();
     wm.addView(bar, lp);
+    applyOpacity();
     // 크기가 정해진 뒤에 화면 안으로 들여온다 (배치가 바뀌어 커졌거나 저장된 위치가 화면 밖일 때)
     bar.post(() -> {
       if (bar == null) return;
@@ -154,36 +200,88 @@ public class OverlayService extends Service implements LocationListener {
     });
   }
 
+  /** 설정 화면에서 투명도를 바꾸면 떠 있는 패널에 바로 반영한다. */
+  void applyOpacity() {
+    if (barBackground == null) return;
+    // 배경 투명도는 패널 배경색의 알파에만, 버튼 투명도는 그 안의 버튼과 줄에만 준다
+    int alpha = Math.round(bgOpacity(this) * 0xCC / 100f);
+    barBackground.setColor((alpha << 24) | 0x1C1C1E);
+    setButtonAlpha(bar, btnOpacity(this) / 100f);
+  }
+
+  // 그룹(줄)은 건너뛰고 안의 버튼들에만 투명도를 준다. 패널 배경은 건드리지 않는다.
+  private static void setButtonAlpha(View v, float alpha) {
+    if (v instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup) v;
+      for (int i = 0; i < group.getChildCount(); i++) setButtonAlpha(group.getChildAt(i), alpha);
+    } else {
+      v.setAlpha(alpha);
+    }
+  }
+
   private LinearLayout buildBar() {
     LinearLayout b = new LinearLayout(this);
     b.setOrientation(LinearLayout.VERTICAL);
     int pad = Ui.dp(this, 6);
     b.setPadding(pad, pad, pad, pad);
-    b.setBackground(Ui.roundBg(this, 0x99000000, 36));
+    barBackground = Ui.roundBg(this, 0xCC1C1C1E, 26);
+    b.setBackground(barBackground);
     b.setGravity(Gravity.CENTER_HORIZONTAL);
     LinearLayout header = new LinearLayout(this); // 끌어서 옮기는 손잡이 + 끄기 버튼
+    header.setGravity(Gravity.CENTER_HORIZONTAL);
     header.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
     header.addView(handle());
     header.addView(closeButton());
     b.addView(header);
 
-    View[] keys = {
-        key("⏮", () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)),
-        key("⏯", () -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)),
-        key("⏭", () -> media(KeyEvent.KEYCODE_MEDIA_NEXT)),
-        key("＋", () -> volume(AudioManager.ADJUST_RAISE)),
-        key("－", () -> volume(AudioManager.ADJUST_LOWER)),
-        key("P", this::saveParked),
-    };
+    List<View> keys = new ArrayList<>();
+    keys.add(key("⏮", () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)));
+    keys.add(playPauseKey = playPauseButton(audio.isMusicActive()));
+    keys.add(key("⏭", () -> media(KeyEvent.KEYCODE_MEDIA_NEXT)));
+    keys.add(key("＋", () -> volume(AudioManager.ADJUST_RAISE)));
+    keys.add(key("－", () -> volume(AudioManager.ADJUST_LOWER)));
+    Drawable panelIcon = panelAppIcon();
+    if (panelIcon != null) keys.add(appKey(panelIcon));
     int cols = Math.max(1, columns(this));
     LinearLayout row = null;
-    for (int i = 0; i < keys.length; i++) {
+    for (int i = 0; i < keys.size(); i++) {
       if (i % cols == 0) {
         row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_HORIZONTAL); // 세로 목록 안의 줄은 기본이 왼쪽 정렬이라 직접 가운데로 맞춘다
         b.addView(row);
       }
-      row.addView(keys[i]);
+      row.addView(keys.get(i));
     }
+    return b;
+  }
+
+  // 설정에서 고른 앱의 아이콘. 고르지 않았거나 앱이 지워졌으면 null이라 버튼을 만들지 않는다.
+  private Drawable panelAppIcon() {
+    String pkg = getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).getString(Parked.PANEL_PKG, null);
+    if (pkg == null) return null;
+    try {
+      return getPackageManager().getApplicationIcon(pkg);
+    } catch (PackageManager.NameNotFoundException e) {
+      return null;
+    }
+  }
+
+  // 누르면 설정에서 고른 앱을 연다. 앱 아이콘을 그대로 보여 준다.
+  private ImageView appKey(Drawable icon) {
+    ImageView b = new ImageView(this);
+    b.setImageDrawable(icon);
+    int pad = Ui.dp(this, 8);
+    b.setPadding(pad, pad, pad, pad);
+    b.setBackground(Ui.pressable(this, 0xFF3A3A3C, 26));
+    int px = Ui.dp(this, 52);
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(px, px);
+    p.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+    b.setLayoutParams(p);
+    b.setOnClickListener(v -> {
+      v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+      launch(getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).getString(Parked.PANEL_PKG, ""));
+    });
+    Ui.addPressEffect(b);
     return b;
   }
 
@@ -192,11 +290,10 @@ public class OverlayService extends Service implements LocationListener {
     TextView h = new TextView(this);
     h.setText("≡");
     h.setTextSize(22);
-    h.setTextColor(0xFFD1D5DB);
+    h.setTextColor(0xFF8E8E93);
     h.setGravity(Gravity.CENTER);
     h.setBackground(Ui.pressable(this, 0x00000000, 16));
-    h.setMinWidth(Ui.dp(this, 44));
-    h.setLayoutParams(new LinearLayout.LayoutParams(0, Ui.dp(this, 36), 1f));
+    h.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 36)));
     final float[] down = new float[4]; // 터치 시작의 rawX, rawY, lp.x, lp.y
     h.setOnTouchListener((v, e) -> {
       switch (e.getActionMasked()) {
@@ -229,7 +326,7 @@ public class OverlayService extends Service implements LocationListener {
     TextView x = new TextView(this);
     x.setText("✕");
     x.setTextSize(16);
-    x.setTextColor(0xFFD1D5DB);
+    x.setTextColor(0xFF8E8E93);
     x.setGravity(Gravity.CENTER);
     x.setBackground(Ui.pressable(this, 0x00000000, 16));
     x.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
@@ -259,8 +356,8 @@ public class OverlayService extends Service implements LocationListener {
     b.setTextSize(22);
     b.setTextColor(Color.WHITE);
     b.setGravity(Gravity.CENTER);
-    b.setBackground(Ui.pressable(this, 0xCC1F2937, 28));
-    int px = Ui.dp(this, 56);
+    b.setBackground(Ui.pressable(this, 0xFF3A3A3C, 26));
+    int px = Ui.dp(this, 52);
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(px, px);
     p.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
     b.setLayoutParams(p);
@@ -268,6 +365,7 @@ public class OverlayService extends Service implements LocationListener {
       v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
       action.run();
     });
+    Ui.addPressEffect(b);
     return b;
   }
 
@@ -291,20 +389,39 @@ public class OverlayService extends Service implements LocationListener {
     stopSelf();
   }
 
-  private void saveParked() {
-    if (last == null) {
-      Toast.makeText(this, "GPS 신호를 아직 못 받았어요", Toast.LENGTH_SHORT).show();
-      return;
-    }
-    Parked.save(this, currentCar != null ? currentCar : Parked.defaultKey(this), last);
-    Toast.makeText(this, "주차 위치를 저장했어요", Toast.LENGTH_SHORT).show();
-  }
-
   // ---- 미디어 ----
 
   private void media(int code) {
     audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
     audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+  }
+
+  private void refreshPlayIcon() {
+    if (playPauseKey != null) playPauseKey.setImageResource(playIcon(audio.isMusicActive()));
+  }
+
+  private static int playIcon(boolean playing) {
+    return playing ? R.drawable.ic_pause_key : R.drawable.ic_play_key;
+  }
+
+  // 글자 대신 흰색 그림을 쓴다. 글꼴에 따라 색이 입히거나 안 보이는 문제를 피한다.
+  private ImageView playPauseButton(boolean playing) {
+    ImageView b = new ImageView(this);
+    b.setImageResource(playIcon(playing));
+    b.setColorFilter(Color.WHITE);
+    int pad = Ui.dp(this, 14); // 24dp 그림을 52dp 원 가운데에 둔다
+    b.setPadding(pad, pad, pad, pad);
+    b.setBackground(Ui.pressable(this, 0xFF3A3A3C, 26));
+    int px = Ui.dp(this, 52);
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(px, px);
+    p.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+    b.setLayoutParams(p);
+    b.setOnClickListener(v -> {
+      v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+      togglePlayPause();
+    });
+    Ui.addPressEffect(b);
+    return b;
   }
 
   private void volume(int dir) {
@@ -313,6 +430,7 @@ public class OverlayService extends Service implements LocationListener {
 
   @Override public void onDestroy() {
     instance = null;
+    audio.unregisterAudioPlaybackCallback(playbackCallback);
     getSystemService(LocationManager.class).removeUpdates(this);
     if (bar != null) wm.removeView(bar);
     bar = null;

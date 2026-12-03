@@ -16,6 +16,7 @@ final class Parked {
   static final String MANUAL = "manual";
   static final String MUSIC_PKG = "musicPkg"; // 차에 연결되면 재생할 음악 앱의 패키지명
   static final String NAV_PKG = "navPkg";     // 차에 연결되면 실행할 앱의 패키지명
+  static final String PANEL_PKG = "panelPkg"; // 리모컨 패널의 앱 버튼으로 여는 앱의 패키지명
   private static final String CARS = "cars";
 
   private Parked() {}
@@ -81,9 +82,9 @@ final class Parked {
     return p.getString("lat_" + key, "") + "," + p.getString("lng_" + key, "");
   }
 
+  // 구글 지도 앱을 도보(mode=w)로 바로 연다. dir 링크의 travelmode는 앱이 마지막 이동수단으로 바꿔 여는 경우가 있다.
   static Uri routeUri(Context c, String key) {
-    return Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + coords(c, key)
-        + "&travelmode=walking");
+    return Uri.parse("google.navigation:q=" + coords(c, key) + "&mode=w");
   }
 
   // ---- 메모와 사진 ----

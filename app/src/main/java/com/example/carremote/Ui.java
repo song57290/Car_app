@@ -9,6 +9,8 @@ import android.graphics.Matrix;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.media.ExifInterface;
+import android.view.MotionEvent;
+import android.view.View;
 
 import java.io.File;
 import java.io.IOException;
@@ -25,6 +27,24 @@ final class Ui {
     d.setColor(color);
     d.setCornerRadius(dp(c, radiusDp));
     return d;
+  }
+
+  /** 누르는 동안 살짝 줄고 흐려져서 눌렸다는 게 보인다. 손을 떼면 원래대로 돌아온다. 클릭은 그대로 동작한다. */
+  static void addPressEffect(View v) {
+    v.setOnTouchListener((view, e) -> {
+      switch (e.getActionMasked()) {
+        case MotionEvent.ACTION_DOWN:
+          view.animate().scaleX(0.92f).scaleY(0.92f).alpha(0.6f).setDuration(80);
+          break;
+        case MotionEvent.ACTION_UP:
+        case MotionEvent.ACTION_CANCEL:
+          view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(120);
+          break;
+        default:
+          break;
+      }
+      return false;
+    });
   }
 
   /** 둥근 배경 + 누르면 퍼지는 물결 효과. 색을 직접 입히면 기본 눌림 효과가 사라지므로 이걸 쓴다. */

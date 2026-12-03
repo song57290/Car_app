@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 정면에서 본 빛나는 차 + 그릴의 재생 버튼. 참고 아이콘 스타일. 안전 영역 가운데에 맞춘다 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <group
+      android:scaleX="0.92"
+      android:scaleY="0.92"
+      android:translateX="4.32"
+      android:translateY="4.32">
+    <!-- 차체 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,52 C24,48 27,47 31,45 C34,41 36,37 40,36 C46,34.5 62,34.5 68,36 C72,37 74,41 77,45 C81,47 84,48 84,52 V66 Q84,70 80,70 H72 C70,70 68,66 65,66 H43 C40,66 38,70 36,70 H28 Q24,70 24,66 Z"/>
+    <!-- 사이드미러 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M19,46 Q19,43 22,43 H25 V48 H22 Q19,48 19,46 Z M89,46 Q89,43 86,43 H83 V48 H86 Q89,48 89,46 Z"/>
+    <!-- 앞유리 -->
+    <path
+        android:fillColor="#FF0B1030"
+        android:pathData="M38,46 C41,42.5 44,41.5 50,41.5 H62 C66,41.5 69,42.5 72,46 Z"/>
+    <!-- 헤드라이트 바깥 테두리 -->
+    <path
+        android:fillColor="#FF3B6BFF"
+        android:pathData="M27,52 Q30,50 38,51 L42,52 Q44,53 43,55 Q41,57 37,57 Q30,56 27,55 Q25,54 27,52 Z M81,52 Q78,50 70,51 L66,52 Q64,53 65,55 Q67,57 71,57 Q78,56 81,55 Q83,54 81,52 Z"/>
+    <!-- 헤드라이트 안쪽 빛 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M29,53 Q33,52.5 39,53.5 Q40,54 39,55 Q34,55.5 29,54.5 Z M79,53 Q75,52.5 69,53.5 Q68,54 69,55 Q74,55.5 79,54.5 Z"/>
+    <!-- 그릴 -->
+    <path
+        android:fillColor="#FF0B1030"
+        android:pathData="M47,57 Q47,55 50,55 H58 Q61,55 61,57 L64,63 Q64,66 60,66 H48 Q44,66 44,63 Z"/>
+    <!-- 그릴 안의 재생 삼각형 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M52,58.5 L58,61 L52,63.5 Z"/>
+  </group>
+</vector>
