@@ -64,7 +64,7 @@ public class MainActivity extends Activity implements LocationListener {
   private int cBg, cCard, cText, cMuted; // 폰의 라이트/다크 설정에 따라 res/values(-night)에서 결정
   private LinearLayout parkedList;
   private TextView status;
-  private TextView carBtn, musicBtn, navBtn, layoutBtn, panelBtn; // 행 오른쪽에 붙는 현재 값
+  private TextView carBtn, musicBtn, navBtn, layoutBtn, panelBtn, songBtn; // 행 오른쪽에 붙는 현재 값
   private ScrollView mainPage, settingsPage;
   private final Map<ResolveInfo, Drawable> appIcons = new HashMap<>(); // 앱 선택 목록의 아이콘과 이름 캐시
   private final Map<ResolveInfo, String> appLabels = new HashMap<>();
@@ -127,13 +127,16 @@ public class MainActivity extends Activity implements LocationListener {
     carBtn = value("");
     musicBtn = value("");
     navBtn = value("");
+    songBtn = value("");
     settings.addView(section("자동화"));
     settings.addView(group(
         navRow(text("내 차 블루투스", 17, cText, false), carBtn, v -> manageCars()),
         navRow(text("연결되면 재생할 앱", 17, cText, false), musicBtn,
             v -> pickLaunchApp(Parked.MUSIC_PKG, "연결되면 재생할 음악 앱")),
         navRow(text("연결되면 실행할 앱", 17, cText, false), navBtn,
-            v -> pickLaunchApp(Parked.NAV_PKG, "연결되면 실행할 앱"))));
+            v -> pickLaunchApp(Parked.NAV_PKG, "연결되면 실행할 앱")),
+        navRow(text("곡 제목 표시", 17, cText, false), songBtn,
+            v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))));
 
     layoutBtn = value("");
     panelBtn = value("");
@@ -441,6 +444,7 @@ public class MainActivity extends Activity implements LocationListener {
     musicBtn.setText(appLabelOrNone(Parked.MUSIC_PKG));
     navBtn.setText(appLabelOrNone(Parked.NAV_PKG));
     panelBtn.setText(appLabelOrNone(Parked.PANEL_PKG));
+    songBtn.setText(songAccessOn() ? "켜짐" : "허용 필요");
   }
 
   private String appLabelOrNone(String prefKey) {
@@ -644,6 +648,12 @@ public class MainActivity extends Activity implements LocationListener {
     scroll.setFillViewport(true);
     scroll.addView(page);
     return scroll;
+  }
+
+  // 알림 접근이 켜져 있는지. 곡 제목을 읽으려면 이 권한이 필요하다.
+  private boolean songAccessOn() {
+    String enabled = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+    return enabled != null && enabled.contains(getPackageName());
   }
 
   private void startRemote() {

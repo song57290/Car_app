@@ -23,6 +23,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.text.Spannable;
+import android.text.SpannableStringBuilder;
+import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.graphics.Typeface;
+import android.content.res.Configuration;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -55,6 +62,9 @@ public class OverlayService extends Service implements LocationListener {
   private AudioManager audio;
   private ImageView playPauseKey; // 재생 중이면 일시정지 그림, 멈춰 있으면 재생 그림
   private GradientDrawable barBackground; // 패널 배경. 투명도는 여기에만 준다
+  private TextView titleLabel; // 지금 재생 중인 곡 제목 (패널 맨 위)
+  private String nowTitle;
+  private String nowNext; // 대기열의 다음 곡 (없으면 null)
   private final Handler playHandler = new Handler(Looper.getMainLooper());
   // 음악이 재생되거나 멈출 때마다 재생 버튼 모양을 바꾼다
   private final AudioManager.AudioPlaybackCallback playbackCallback = new AudioManager.AudioPlaybackCallback() {
@@ -126,6 +136,7 @@ public class OverlayService extends Service implements LocationListener {
     lp.x = sp.getInt("x", 0);
     lp.y = sp.getInt("y", 0);
     addBar();
+    SongListener.refresh(); // 패널을 새로 켰으니 지금 곡 제목을 다시 보낸다
 
     if (hasGps) {
       LocationManager lm = getSystemService(LocationManager.class);
@@ -205,7 +216,7 @@ public class OverlayService extends Service implements LocationListener {
     if (barBackground == null) return;
     // 배경 투명도는 패널 배경색의 알파에만, 버튼 투명도는 그 안의 버튼과 줄에만 준다
     int alpha = Math.round(bgOpacity(this) * 0xCC / 100f);
-    barBackground.setColor((alpha << 24) | 0x1C1C1E);
+    barBackground.setColor((alpha << 24) | (isDark() ? 0x1C1C1E : 0xFFFFFF));
     setButtonAlpha(bar, btnOpacity(this) / 100f);
   }
 
@@ -233,6 +244,17 @@ public class OverlayService extends Service implements LocationListener {
     header.addView(handle());
     header.addView(closeButton());
     b.addView(header);
+    titleLabel = new TextView(this);
+    titleLabel.setTextColor(textColor());
+    titleLabel.setTextSize(13);
+    titleLabel.setTypeface(null, Typeface.BOLD);
+    titleLabel.setMaxLines(2);
+    titleLabel.setEllipsize(TextUtils.TruncateAt.END);
+    titleLabel.setMaxWidth(Ui.dp(this, 150));
+    titleLabel.setGravity(Gravity.CENTER_HORIZONTAL);
+    titleLabel.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 4));
+    setNowPlaying(nowTitle, nowNext);
+    b.addView(titleLabel);
 
     List<View> keys = new ArrayList<>();
     keys.add(key("⏮", () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)));
@@ -253,6 +275,45 @@ public class OverlayService extends Service implements LocationListener {
       row.addView(keys.get(i));
     }
     return b;
+  }
+
+  // 곡 제목을 패널에 보여 준다. 패널이 꺼져 있으면 다음에 만들 때 반영한다.
+  static void showNowPlaying(String title, String next) {
+    if (instance != null) instance.setNowPlaying(title, next);
+  }
+
+  private void setNowPlaying(String title, String next) {
+    nowTitle = title;
+    nowNext = next;
+    if (titleLabel == null) return;
+    titleLabel.setVisibility(title == null ? View.GONE : View.VISIBLE);
+    if (title == null) return;
+    SpannableStringBuilder text = new SpannableStringBuilder(title);
+    if (next != null) { // 다음 곡 줄은 작고 흐리게
+      int start = text.length();
+      text.append("\n다음: ").append(next);
+      text.setSpan(new RelativeSizeSpan(0.85f), start, text.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+      text.setSpan(new ForegroundColorSpan(mutedColor()), start, text.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+    titleLabel.setText(text);
+  }
+
+  // 시스템 다크 모드 여부. 패널의 모든 색을 여기에 맞춘다.
+  private boolean isDark() {
+    return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+        == Configuration.UI_MODE_NIGHT_YES;
+  }
+
+  private int textColor() { return isDark() ? Color.WHITE : Color.BLACK; }
+
+  private int mutedColor() { return isDark() ? 0xFF8E8E93 : 0xFF6C6C70; }
+
+  private int keyColor() { return isDark() ? 0xFF3A3A3C : 0xFFE5E5EA; }
+
+  // 다크/라이트 모드가 바뀌면 패널을 다시 만들어 색을 맞춘다
+  @Override public void onConfigurationChanged(Configuration newConfig) {
+    super.onConfigurationChanged(newConfig);
+    if (bar != null) rebuild();
   }
 
   // 설정에서 고른 앱의 아이콘. 고르지 않았거나 앱이 지워졌으면 null이라 버튼을 만들지 않는다.
@@ -290,7 +351,7 @@ public class OverlayService extends Service implements LocationListener {
     TextView h = new TextView(this);
     h.setText("≡");
     h.setTextSize(22);
-    h.setTextColor(0xFF8E8E93);
+    h.setTextColor(mutedColor());
     h.setGravity(Gravity.CENTER);
     h.setBackground(Ui.pressable(this, 0x00000000, 16));
     h.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 36)));
@@ -326,7 +387,7 @@ public class OverlayService extends Service implements LocationListener {
     TextView x = new TextView(this);
     x.setText("✕");
     x.setTextSize(16);
-    x.setTextColor(0xFF8E8E93);
+    x.setTextColor(mutedColor());
     x.setGravity(Gravity.CENTER);
     x.setBackground(Ui.pressable(this, 0x00000000, 16));
     x.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
@@ -354,9 +415,9 @@ public class OverlayService extends Service implements LocationListener {
     TextView b = new TextView(this);
     b.setText(label);
     b.setTextSize(22);
-    b.setTextColor(Color.WHITE);
+    b.setTextColor(textColor());
     b.setGravity(Gravity.CENTER);
-    b.setBackground(Ui.pressable(this, 0xFF3A3A3C, 26));
+    b.setBackground(Ui.pressable(this, keyColor(), 26));
     int px = Ui.dp(this, 52);
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(px, px);
     p.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
@@ -408,10 +469,10 @@ public class OverlayService extends Service implements LocationListener {
   private ImageView playPauseButton(boolean playing) {
     ImageView b = new ImageView(this);
     b.setImageResource(playIcon(playing));
-    b.setColorFilter(Color.WHITE);
+    b.setColorFilter(textColor());
     int pad = Ui.dp(this, 14); // 24dp 그림을 52dp 원 가운데에 둔다
     b.setPadding(pad, pad, pad, pad);
-    b.setBackground(Ui.pressable(this, 0xFF3A3A3C, 26));
+    b.setBackground(Ui.pressable(this, keyColor(), 26));
     int px = Ui.dp(this, 52);
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(px, px);
     p.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));

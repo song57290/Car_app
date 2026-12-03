@@ -37,5 +37,12 @@
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
           android:value="floating media remote overlay"/>
     </service>
+    <!-- 재생 중인 곡 제목을 읽는다. 설정에서 알림 접근을 허용해야 동작한다 -->
+    <service android:name=".SongListener" android:exported="true"
+        android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService"/>
+      </intent-filter>
+    </service>
   </application>
 </manifest>
