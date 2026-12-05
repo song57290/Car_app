@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="4dp">
+  <TextView
+      android:id="@+id/route_button"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:background="@drawable/widget_button_bg"
+      android:gravity="center"
+      android:text="🚶 내 차 찾아가기"
+      android:textColor="#FFFFFFFF"
+      android:textSize="15sp"
+      android:textStyle="bold"/>
+</FrameLayout>

@@ -243,6 +243,7 @@ public class OverlayService extends Service implements LocationListener {
   private void onCarConnected() {
     SharedPreferences sp = getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE);
     Handler handler = new Handler(Looper.getMainLooper());
+    applyConnectVolume(sp.getInt(Parked.CONNECT_VOLUME, 0));
     String music = sp.getString(Parked.MUSIC_PKG, null);
     if (music != null) {
       launch(music);
@@ -253,6 +254,13 @@ public class OverlayService extends Service implements LocationListener {
     if (nav != null) { // 음악 앱이 먼저 뜨고 네비가 그 위에 오도록 조금 늦춘다
       handler.postDelayed(() -> launch(nav), music != null ? NAV_DELAY_MS : 0);
     }
+  }
+
+  // 설정한 퍼센트(0이면 끔)만큼 미디어 음량을 맞춘다. 음량 단계는 기기마다 달라서 비율로 계산한다.
+  private void applyConnectVolume(int percent) {
+    if (percent <= 0) return;
+    int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+    audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(max * percent / 100f), 0);
   }
 
   private void launch(String pkg) {
@@ -586,6 +594,9 @@ public class OverlayService extends Service implements LocationListener {
       Parked.save(this, mac, last);
       Toast.makeText(this, Parked.carName(this, mac) + " 주차 위치를 저장했어요", Toast.LENGTH_LONG).show();
     }
+    // 시동을 끄면 고른 음악 앱을 멈춘다
+    String music = getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE).getString(Parked.MUSIC_PKG, null);
+    if (music != null) sendMediaKey(music, KeyEvent.KEYCODE_MEDIA_PAUSE);
     stopSelf();
   }
 

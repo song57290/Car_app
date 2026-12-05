@@ -51,6 +51,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.function.IntConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.List;
 import java.util.Set;
@@ -64,11 +66,12 @@ public class MainActivity extends Activity implements LocationListener {
   private static final int[] PANEL_COLS = {1, 2, 3, 6};
   private static final String[] PANEL_LABELS = {"세로 한 줄", "2열 × 3줄", "3열 × 2줄", "가로 한 줄"};
   private static final int OPACITY_MIN = 0;
+  private static final Pattern COORDS = Pattern.compile("(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)");
   private static final int COLLAPSE_MIN_SEC = 1, COLLAPSE_MAX_SEC = 30;
   private int cBg, cCard, cText, cMuted; // 폰의 라이트/다크 설정에 따라 res/values(-night)에서 결정
   private LinearLayout parkedList;
   private TextView status;
-  private TextView carBtn, musicBtn, navBtn, layoutBtn, panelBtn, songBtn; // 행 오른쪽에 붙는 현재 값
+  private TextView carBtn, musicBtn, navBtn, volumeBtn, mapBtn, layoutBtn, panelBtn, songBtn; // 행 오른쪽에 붙는 현재 값
   private ScrollView mainPage, settingsPage;
   private final Map<ResolveInfo, Drawable> appIcons = new HashMap<>(); // 앱 선택 목록의 아이콘과 이름 캐시
   private final Map<ResolveInfo, String> appLabels = new HashMap<>();
@@ -131,6 +134,8 @@ public class MainActivity extends Activity implements LocationListener {
     carBtn = value("");
     musicBtn = value("");
     navBtn = value("");
+    volumeBtn = value("");
+    mapBtn = value("");
     songBtn = value("");
     settings.addView(section("자동화"));
     settings.addView(group(
@@ -139,8 +144,17 @@ public class MainActivity extends Activity implements LocationListener {
             v -> pickLaunchApp(Parked.MUSIC_PKG, "연결되면 재생할 음악 앱")),
         navRow(text("연결되면 실행할 앱", 17, cText, false), navBtn,
             v -> pickLaunchApp(Parked.NAV_PKG, "연결되면 실행할 앱")),
+        navRow(text("연결되면 음량", 17, cText, false), volumeBtn,
+            v -> askNumber("연결되면 음량 (0 = 끔)", "%", 0, 100,
+                remotePrefs().getInt(Parked.CONNECT_VOLUME, 0), this::saveConnectVolume)),
         navRow(text("곡 제목 표시", 17, cText, false), songBtn,
             v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))));
+
+    settings.addView(section("주차 위치"));
+    settings.addView(group(
+        navRow(text("찾아가기 지도 앱", 17, cText, false), mapBtn,
+            v -> pickApp(Parked.MAP_PKG, "찾아가기 지도 앱",
+                new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"))))));
 
     layoutBtn = value("");
     panelBtn = value("");
@@ -283,13 +297,67 @@ public class MainActivity extends Activity implements LocationListener {
     if (bmp != null) card.addView(photoView(bmp, photo));
 
     card.addView(button("🚶 내 차 찾아가기", BLUE, 56,
-        v -> startActivity(new Intent(Intent.ACTION_VIEW, Parked.routeUri(this, key)))));
+        v -> openRoute(key)));
     LinearLayout row = new LinearLayout(this);
     row.addView(rowButton("📝 메모", GRAY, false, v -> editNote(key)));
     row.addView(rowButton(bmp != null ? "📷 다시" : "📷 사진", GRAY, true, v -> takePhoto(key)));
     row.addView(rowButton("📤 공유", GRAY, true, v -> shareParked(key)));
     card.addView(row);
+    LinearLayout links = new LinearLayout(this);
+    links.setPadding(0, Ui.dp(this, 14), 0, 0);
+    TextView fix = text("위치 고치기", 15, BLUE, false);
+    fix.setGravity(Gravity.CENTER);
+    fix.setOnClickListener(v -> askCoords(key));
+    TextView clear = text("주차 기록 지우기", 15, RED, false);
+    clear.setGravity(Gravity.CENTER);
+    clear.setOnClickListener(v -> confirmClearParked(key));
+    links.addView(fix, new LinearLayout.LayoutParams(0, -2, 1f));
+    links.addView(clear, new LinearLayout.LayoutParams(0, -2, 1f));
+    card.addView(links);
     return card;
+  }
+
+  // 지하처럼 GPS가 틀린 곳은 구글 지도에서 길게 눌러 나온 "위도, 경도"를 붙여 넣는다.
+  private void askCoords(String key) {
+    EditText input = new EditText(this);
+    input.setHint("위도, 경도 (예: 37.5665, 126.9780)");
+    input.setHintTextColor(cMuted);
+    input.setTextColor(cText);
+    FrameLayout box = new FrameLayout(this);
+    box.setPadding(Ui.dp(this, 24), Ui.dp(this, 8), Ui.dp(this, 24), 0);
+    box.addView(input);
+    AlertDialog dialog = new AlertDialog.Builder(this, R.style.AppDialog)
+        .setTitle(keyTitle(key) + " 위치 고치기").setView(box)
+        .setNegativeButton("취소", null)
+        .setPositiveButton("저장", null) // 아래에서 직접 연결해 형식이 틀리면 닫지 않는다
+        .create();
+    dialog.show();
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+      Matcher m = COORDS.matcher(input.getText().toString().trim());
+      if (!m.matches()) {
+        Toast.makeText(this, "위도, 경도 두 숫자를 쉼표로 적어 주세요", Toast.LENGTH_SHORT).show();
+        return;
+      }
+      double lat = Double.parseDouble(m.group(1));
+      double lng = Double.parseDouble(m.group(2));
+      if (Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        Toast.makeText(this, "위도는 ±90, 경도는 ±180 안에서 적어 주세요", Toast.LENGTH_SHORT).show();
+        return;
+      }
+      Parked.setCoords(this, key, lat, lng);
+      refreshParked();
+      dialog.dismiss();
+    });
+  }
+
+  private void confirmClearParked(String key) {
+    new AlertDialog.Builder(this, R.style.AppDialog).setTitle(keyTitle(key) + " 주차 기록을 지울까요?")
+        .setMessage("위치, 시각, 메모, 사진이 지워집니다. 차 등록은 그대로 남아요.")
+        .setPositiveButton("지우기", (d, w) -> {
+          Parked.clear(this, key);
+          refreshParked();
+        })
+        .setNegativeButton("취소", null).show();
   }
 
   private void editNote(String key) {
@@ -445,9 +513,29 @@ public class MainActivity extends Activity implements LocationListener {
     return getSharedPreferences(Parked.REMOTE_PREFS, MODE_PRIVATE);
   }
 
+  private void saveConnectVolume(int percent) {
+    remotePrefs().edit().putInt(Parked.CONNECT_VOLUME, percent).apply();
+    refreshAutomationButtons();
+  }
+
+  private String connectVolumeLabel(int percent) {
+    return percent == 0 ? "끔" : percent + "%";
+  }
+
+  private void openRoute(String key) {
+    try {
+      startActivity(Parked.routeIntent(this, key));
+    } catch (ActivityNotFoundException e) { // 고른 지도 앱이 설치되어 있지 않다
+      Toast.makeText(this, "선택한 지도 앱을 찾을 수 없어요", Toast.LENGTH_LONG).show();
+    }
+  }
+
   private void refreshAutomationButtons() {
     musicBtn.setText(appLabelOrNone(Parked.MUSIC_PKG));
     navBtn.setText(appLabelOrNone(Parked.NAV_PKG));
+    String map = remotePrefs().getString(Parked.MAP_PKG, null);
+    mapBtn.setText(map == null ? "구글 지도" : appLabel(map));
+    volumeBtn.setText(connectVolumeLabel(remotePrefs().getInt(Parked.CONNECT_VOLUME, 0)));
     panelBtn.setText(appLabelOrNone(Parked.PANEL_PKG));
     songBtn.setText(songAccessOn() ? "켜짐" : "허용 필요");
   }
@@ -467,9 +555,13 @@ public class MainActivity extends Activity implements LocationListener {
 
   // 설치된 앱 목록에서 하나를 골라 prefKey에 저장한다 ("사용 안 함"이면 지움).
   private void pickLaunchApp(String prefKey, String title) {
+    pickApp(prefKey, title, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER));
+  }
+
+  // query에 맞는 앱만 목록에 보인다. 예: 지도 앱은 geo: 주소를 처리하는 앱만.
+  private void pickApp(String prefKey, String title, Intent query) {
     PackageManager pm = getPackageManager();
-    Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-    List<ResolveInfo> all = new ArrayList<>(pm.queryIntentActivities(launcher, 0));
+    List<ResolveInfo> all = new ArrayList<>(pm.queryIntentActivities(query, 0));
     all.sort((a, b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
     all.add(0, null); // 맨 위는 "사용 안 함"
     List<ResolveInfo> shown = new ArrayList<>(all);

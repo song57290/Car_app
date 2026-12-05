@@ -1,6 +1,7 @@
 package com.example.carremote;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.location.Location;
 import android.net.Uri;
@@ -17,6 +18,11 @@ final class Parked {
   static final String MUSIC_PKG = "musicPkg"; // 차에 연결되면 재생할 음악 앱의 패키지명
   static final String NAV_PKG = "navPkg";     // 차에 연결되면 실행할 앱의 패키지명
   static final String PANEL_PKG = "panelPkg"; // 리모컨 패널의 앱 버튼으로 여는 앱의 패키지명
+  static final String MAP_PKG = "mapPkg";     // 찾아가기에 쓸 지도 앱의 패키지명. 없으면 구글 지도
+  static final String CONNECT_VOLUME = "connectVolume"; // 차에 연결되면 맞출 미디어 음량(%). 0이면 안 맞춤
+  static final String GOOGLE_MAPS = "com.google.android.apps.maps";
+  static final String NAVER_MAP = "com.nhn.android.nmap";
+  static final String KAKAO_MAP = "net.daum.android.map";
   private static final String CARS = "cars";
 
   private Parked() {}
@@ -68,6 +74,36 @@ final class Parked {
     photoFile(c, key).delete();
   }
 
+  /** 지하처럼 좌표가 틀릴 때 위도, 경도를 직접 고친다. 저장 시각은 그대로 둔다. */
+  static void setCoords(Context c, String key, double lat, double lng) {
+    parked(c).edit()
+        .putString("lat_" + key, String.valueOf(lat))
+        .putString("lng_" + key, String.valueOf(lng)).apply();
+  }
+
+  /** 기록이 있는 차 중 가장 최근에 저장한 키. 없으면 null. 위젯이 쓴다. */
+  static String latestKey(Context c) {
+    String best = null;
+    for (String k : cars(c)) best = newer(c, best, k);
+    return newer(c, best, MANUAL);
+  }
+
+  private static String newer(Context c, String best, String key) {
+    if (!has(c, key)) return best;
+    return best == null || time(c, key) > time(c, best) ? key : best;
+  }
+
+  static String title(Context c, String key) {
+    return MANUAL.equals(key) ? "직접 저장한 위치" : carName(c, key);
+  }
+
+  /** 이 차의 주차 기록(위치, 시각, 메모, 사진)을 모두 지운다. 차 등록은 그대로 둔다. */
+  static void clear(Context c, String key) {
+    parked(c).edit()
+        .remove("lat_" + key).remove("lng_" + key).remove("t_" + key).remove("note_" + key).apply();
+    photoFile(c, key).delete();
+  }
+
   static boolean has(Context c, String key) {
     return parked(c).contains("lat_" + key);
   }
@@ -82,9 +118,30 @@ final class Parked {
     return p.getString("lat_" + key, "") + "," + p.getString("lng_" + key, "");
   }
 
-  // 구글 지도 앱을 도보(mode=w)로 바로 연다. dir 링크의 travelmode는 앱이 마지막 이동수단으로 바꿔 여는 경우가 있다.
-  static Uri routeUri(Context c, String key) {
-    return Uri.parse("google.navigation:q=" + coords(c, key) + "&mode=w");
+  /** 찾아가기 인텐트. 지도 앱마다 길안내 주소 형식이 달라서 앱별로 맞춘다. 다른 지도 앱은 위치만 연다. */
+  static Intent routeIntent(Context c, String key) {
+    SharedPreferences p = parked(c);
+    String lat = p.getString("lat_" + key, "");
+    String lng = p.getString("lng_" + key, "");
+    String pkg = remote(c).getString(MAP_PKG, GOOGLE_MAPS);
+    Uri uri;
+    switch (pkg) {
+      case NAVER_MAP:
+        uri = Uri.parse("nmap://route/walk").buildUpon()
+            .appendQueryParameter("dlat", lat).appendQueryParameter("dlng", lng)
+            .appendQueryParameter("dname", "내 차").appendQueryParameter("appname", c.getPackageName()).build();
+        break;
+      case KAKAO_MAP:
+        uri = Uri.parse("kakaomap://route").buildUpon()
+            .appendQueryParameter("ep", lat + "," + lng).appendQueryParameter("by", "FOOT").build();
+        break;
+      case GOOGLE_MAPS:
+        uri = Uri.parse("google.navigation:q=" + lat + "," + lng + "&mode=w"); // 도보(mode=w)
+        break;
+      default:
+        uri = Uri.parse("geo:" + lat + "," + lng + "?q=" + lat + "," + lng);
+    }
+    return new Intent(Intent.ACTION_VIEW, uri).setPackage(pkg);
   }
 
   // ---- 메모와 사진 ----
