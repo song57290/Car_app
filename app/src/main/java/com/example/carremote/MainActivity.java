@@ -48,11 +48,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.function.IntConsumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.List;
 import java.util.Set;
@@ -66,7 +67,6 @@ public class MainActivity extends Activity implements LocationListener {
   private static final int[] PANEL_COLS = {1, 2, 3, 6};
   private static final String[] PANEL_LABELS = {"세로 한 줄", "2열 × 3줄", "3열 × 2줄", "가로 한 줄"};
   private static final int OPACITY_MIN = 0;
-  private static final Pattern COORDS = Pattern.compile("(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)");
   private static final int COLLAPSE_MIN_SEC = 1, COLLAPSE_MAX_SEC = 30;
   private int cBg, cCard, cText, cMuted; // 폰의 라이트/다크 설정에 따라 res/values(-night)에서 결정
   private LinearLayout parkedList;
@@ -283,13 +283,29 @@ public class MainActivity extends Activity implements LocationListener {
   private LinearLayout parkedCard(String key) {
     boolean has = Parked.has(this, key);
     LinearLayout card = card();
-    card.addView(text(keyTitle(key), 14, cMuted, false));
-    card.addView(text(has
+    LinearLayout top = new LinearLayout(this); // 윗줄: 왼쪽은 제목과 시각, 오른쪽은 요금 칩
+    LinearLayout titles = new LinearLayout(this);
+    titles.setOrientation(LinearLayout.VERTICAL);
+    titles.addView(text(keyTitle(key), 14, cMuted, false));
+    titles.addView(text(has
         ? DateUtils.getRelativeTimeSpanString(Parked.time(this, key), System.currentTimeMillis(),
             DateUtils.MINUTE_IN_MILLIS) + " 저장"
         : "주차 기록 없음", 24, has ? cText : cMuted, true));
+    top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+    card.addView(top);
     if (!has) return card;
 
+    int fee = Parked.feeMinutes(this, key);
+    long ends = Parked.feeEndsAt(this, key);
+    String feeText = fee > 0
+        ? "⏱ 요금 만료 " + new SimpleDateFormat("HH:mm", Locale.KOREA).format(new Date(ends)) + "  ·  " + remainingText(ends)
+        : "⏱ 요금 타이머 설정";
+    TextView feeChip = text(feeText, 14, fee > 0 ? cText : BLUE, true);
+    feeChip.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+    feeChip.setBackground(Ui.roundBg(this, 0x1A007AFF, 12)); // 파란색을 옅게 깐 알약 모양
+    feeChip.setGravity(Gravity.CENTER);
+    feeChip.setOnClickListener(v -> askFee(key));
+    top.addView(feeChip, new LinearLayout.LayoutParams(-2, -2));
     String note = Parked.note(this, key);
     if (!note.isEmpty()) card.addView(text(note, 16, cText, false));
     File photo = Parked.photoFile(this, key);
@@ -303,51 +319,87 @@ public class MainActivity extends Activity implements LocationListener {
     row.addView(rowButton(bmp != null ? "📷 다시" : "📷 사진", GRAY, true, v -> takePhoto(key)));
     row.addView(rowButton("📤 공유", GRAY, true, v -> shareParked(key)));
     card.addView(row);
-    LinearLayout links = new LinearLayout(this);
-    links.setPadding(0, Ui.dp(this, 14), 0, 0);
-    TextView fix = text("위치 고치기", 15, BLUE, false);
-    fix.setGravity(Gravity.CENTER);
-    fix.setOnClickListener(v -> askCoords(key));
-    TextView clear = text("주차 기록 지우기", 15, RED, false);
+    TextView clear = text("주차 기록 지우기", 15, 0xFFE0463C, false); // 파괴적 동작이라 버튼 대신 작은 링크로 둔다
     clear.setGravity(Gravity.CENTER);
+    clear.setPadding(0, Ui.dp(this, 14), 0, 0);
     clear.setOnClickListener(v -> confirmClearParked(key));
-    links.addView(fix, new LinearLayout.LayoutParams(0, -2, 1f));
-    links.addView(clear, new LinearLayout.LayoutParams(0, -2, 1f));
-    card.addView(links);
+    card.addView(clear);
     return card;
   }
 
-  // 지하처럼 GPS가 틀린 곳은 구글 지도에서 길게 눌러 나온 "위도, 경도"를 붙여 넣는다.
-  private void askCoords(String key) {
+  private static String remainingText(long endsAt) {
+    long min = (endsAt - System.currentTimeMillis()) / 60_000L;
+    return min > 0 ? "약 " + min + "분 남음" : "만료됨";
+  }
+
+  // 주차 요금 무료 시간(분)을 적으면 만료 10분 전에 알린다. 0이면 끔.
+  private void askFee(String key) {
     EditText input = new EditText(this);
-    input.setHint("위도, 경도 (예: 37.5665, 126.9780)");
-    input.setHintTextColor(cMuted);
+    input.setInputType(InputType.TYPE_CLASS_NUMBER);
+    input.setHint("0");
+    input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+    input.setGravity(Gravity.CENTER);
     input.setTextColor(cText);
-    FrameLayout box = new FrameLayout(this);
-    box.setPadding(Ui.dp(this, 24), Ui.dp(this, 8), Ui.dp(this, 24), 0);
-    box.addView(input);
-    AlertDialog dialog = new AlertDialog.Builder(this, R.style.AppDialog)
-        .setTitle(keyTitle(key) + " 위치 고치기").setView(box)
-        .setNegativeButton("취소", null)
-        .setPositiveButton("저장", null) // 아래에서 직접 연결해 형식이 틀리면 닫지 않는다
-        .create();
+    input.setHintTextColor(cMuted);
+    input.setSelectAllOnFocus(true);
+    input.setBackground(Ui.roundBg(this, cBg, 12));
+    int pad = Ui.dp(this, 14);
+    input.setPadding(pad, pad, pad, pad);
+    int current = Parked.feeMinutes(this, key);
+    if (current > 0) input.setText(String.valueOf(current));
+
+    TextView hint = text("분 단위로 적어 주세요 (0이면 끔)", 13, cMuted, false);
+    hint.setGravity(Gravity.CENTER);
+    LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
+    hintLp.topMargin = Ui.dp(this, 8);
+
+    LinearLayout body = new LinearLayout(this);
+    body.setOrientation(LinearLayout.VERTICAL);
+    int margin = Ui.dp(this, 20);
+    body.setPadding(margin, Ui.dp(this, 12), margin, margin);
+    body.addView(text("무료 주차 시간", 20, cText, true));
+    body.addView(input, withTop(new LinearLayout.LayoutParams(-1, -2), Ui.dp(this, 16)));
+    body.addView(hint, hintLp);
+
+    AlertDialog dialog = new AlertDialog.Builder(this, R.style.AppDialog).setView(body).create();
     dialog.show();
-    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-      Matcher m = COORDS.matcher(input.getText().toString().trim());
-      if (!m.matches()) {
-        Toast.makeText(this, "위도, 경도 두 숫자를 쉼표로 적어 주세요", Toast.LENGTH_SHORT).show();
+
+    LinearLayout row = new LinearLayout(this);
+    row.setGravity(Gravity.CENTER_VERTICAL);
+    row.setPadding(0, Ui.dp(this, 20), 0, 0);
+    View spacer = new View(this);
+    row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+    TextView cancel = text("취소", 16, cMuted, true);
+    cancel.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+    cancel.setOnClickListener(v -> dialog.dismiss());
+    row.addView(cancel);
+    TextView save = text("저장", 16, 0xFFFFFFFF, true);
+    save.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), Ui.dp(this, 10));
+    save.setBackground(Ui.roundBg(this, cAccent(), 12));
+    save.setOnClickListener(v -> {
+      int minutes;
+      try {
+        String t = input.getText().toString().trim();
+        minutes = t.isEmpty() ? 0 : Integer.parseInt(t);
+      } catch (NumberFormatException e) {
+        Toast.makeText(this, "숫자로 적어 주세요", Toast.LENGTH_SHORT).show();
         return;
       }
-      double lat = Double.parseDouble(m.group(1));
-      double lng = Double.parseDouble(m.group(2));
-      if (Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-        Toast.makeText(this, "위도는 ±90, 경도는 ±180 안에서 적어 주세요", Toast.LENGTH_SHORT).show();
-        return;
+      if (minutes > 0 && Build.VERSION.SDK_INT >= 33
+          && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 3);
       }
-      Parked.setCoords(this, key, lat, lng);
+      Parked.setFee(this, key, minutes);
       refreshParked();
       dialog.dismiss();
     });
+    row.addView(save);
+    body.addView(row);
+  }
+
+  private static LinearLayout.LayoutParams withTop(LinearLayout.LayoutParams lp, int topPx) {
+    lp.topMargin = topPx;
+    return lp;
   }
 
   private void confirmClearParked(String key) {

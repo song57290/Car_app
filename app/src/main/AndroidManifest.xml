@@ -38,6 +38,8 @@
     <!-- 위젯 버튼이 여는 투명 화면. 길안내 앱만 열고 바로 닫는다 -->
     <activity android:name=".RouteActivity" android:exported="false"
         android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true"/>
+    <!-- 주차 요금 만료 전 알림. 앱 안에서만 예약하므로 밖에서 받을 필요는 없다 -->
+    <receiver android:name=".FeeAlarmReceiver" android:exported="false"/>
     <provider android:name=".PhotoProvider" android:authorities="com.example.carremote.photos"
         android:exported="false" android:grantUriPermissions="true"/>
     <!-- 시스템 방송(보호된 액션)만 받으므로 exported=true여도 다른 앱이 흉내 낼 수 없다 -->

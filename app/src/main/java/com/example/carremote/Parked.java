@@ -1,5 +1,7 @@
 package com.example.carremote;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -24,6 +26,8 @@ final class Parked {
   static final String NAVER_MAP = "com.nhn.android.nmap";
   static final String KAKAO_MAP = "net.daum.android.map";
   private static final String CARS = "cars";
+  /** 요금 만료 이 시간 전에 알린다 */
+  static final long FEE_LEAD_MS = 10 * 60_000L;
 
   private Parked() {}
 
@@ -70,15 +74,40 @@ final class Parked {
         .putString("lat_" + key, String.valueOf(l.getLatitude()))
         .putString("lng_" + key, String.valueOf(l.getLongitude()))
         .putLong("t_" + key, System.currentTimeMillis())
-        .remove("note_" + key).apply();
+        .remove("note_" + key).remove("fee_" + key).apply();
     photoFile(c, key).delete();
+    cancelFeeAlarm(c, key); // 새 주차이므로 이전 요금 타이머는 지운다
   }
 
-  /** 지하처럼 좌표가 틀릴 때 위도, 경도를 직접 고친다. 저장 시각은 그대로 둔다. */
-  static void setCoords(Context c, String key, double lat, double lng) {
-    parked(c).edit()
-        .putString("lat_" + key, String.valueOf(lat))
-        .putString("lng_" + key, String.valueOf(lng)).apply();
+  /** 요금 무료 시간(분). 0이면 타이머 없음. */
+  static int feeMinutes(Context c, String key) {
+    return parked(c).getInt("fee_" + key, 0);
+  }
+
+  /** 주차 시각부터 minutes분 뒤가 요금 만료. 만료 FEE_LEAD_MS 전에 알림을 예약한다. */
+  static void setFee(Context c, String key, int minutes) {
+    parked(c).edit().putInt("fee_" + key, minutes).apply();
+    cancelFeeAlarm(c, key);
+    if (minutes <= 0) return;
+    long alarmAt = time(c, key) + minutes * 60_000L - FEE_LEAD_MS;
+    // shortcut: 재부팅하면 예약이 사라짐, 자주 재부팅하면 BOOT_COMPLETED에서 다시 예약
+    if (alarmAt > System.currentTimeMillis()) {
+      c.getSystemService(AlarmManager.class).set(AlarmManager.RTC_WAKEUP, alarmAt, feeAlarm(c, key));
+    }
+  }
+
+  static long feeEndsAt(Context c, String key) {
+    return time(c, key) + feeMinutes(c, key) * 60_000L;
+  }
+
+  private static PendingIntent feeAlarm(Context c, String key) {
+    Intent i = new Intent(c, FeeAlarmReceiver.class).putExtra(FeeAlarmReceiver.EXTRA_KEY, key);
+    return PendingIntent.getBroadcast(c, key.hashCode(), i,
+        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+  }
+
+  private static void cancelFeeAlarm(Context c, String key) {
+    c.getSystemService(AlarmManager.class).cancel(feeAlarm(c, key));
   }
 
   /** 기록이 있는 차 중 가장 최근에 저장한 키. 없으면 null. 위젯이 쓴다. */
@@ -100,8 +129,10 @@ final class Parked {
   /** 이 차의 주차 기록(위치, 시각, 메모, 사진)을 모두 지운다. 차 등록은 그대로 둔다. */
   static void clear(Context c, String key) {
     parked(c).edit()
-        .remove("lat_" + key).remove("lng_" + key).remove("t_" + key).remove("note_" + key).apply();
+        .remove("lat_" + key).remove("lng_" + key).remove("t_" + key).remove("note_" + key)
+        .remove("fee_" + key).apply();
     photoFile(c, key).delete();
+    cancelFeeAlarm(c, key);
   }
 
   static boolean has(Context c, String key) {
