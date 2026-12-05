@@ -27,7 +27,9 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.InputType;
 import android.text.format.DateUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -48,6 +50,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.function.IntConsumer;
 import java.util.Map;
 import java.util.List;
 import java.util.Set;
@@ -61,6 +64,7 @@ public class MainActivity extends Activity implements LocationListener {
   private static final int[] PANEL_COLS = {1, 2, 3, 6};
   private static final String[] PANEL_LABELS = {"세로 한 줄", "2열 × 3줄", "3열 × 2줄", "가로 한 줄"};
   private static final int OPACITY_MIN = 0;
+  private static final int COLLAPSE_MIN_SEC = 1, COLLAPSE_MAX_SEC = 30;
   private int cBg, cCard, cText, cMuted; // 폰의 라이트/다크 설정에 따라 res/values(-night)에서 결정
   private LinearLayout parkedList;
   private TextView status;
@@ -146,7 +150,8 @@ public class MainActivity extends Activity implements LocationListener {
         navRow(text("패널 버튼 앱", 17, cText, false), panelBtn,
             v -> pickLaunchApp(Parked.PANEL_PKG, "패널 버튼으로 열 앱")),
         opacityRow("배경 투명도", true),
-        opacityRow("버튼 투명도", false)));
+        opacityRow("버튼 투명도", false),
+        collapseRow()));
 
     mainPage = scrollOf(root);
     settingsPage = scrollOf(settings);
@@ -625,10 +630,18 @@ public class MainActivity extends Activity implements LocationListener {
       @Override public void onStartTrackingTouch(SeekBar s) {}
       @Override public void onStopTrackingTouch(SeekBar s) {}
     });
-    line.addView(text(title, 17, cText, false));
+    line.addView(text(title, 17, cText, false), new LinearLayout.LayoutParams(Ui.dp(this, 120), -2));
     line.addView(slider);
-    line.addView(valueLabel);
+    line.addView(valueLabel, new LinearLayout.LayoutParams(Ui.dp(this, 56), -2));
     valueLabel.setText(slider.getProgress() + OPACITY_MIN + "%");
+    valueLabel.setOnClickListener(v -> askNumber(title, "%", OPACITY_MIN, 100,
+        slider.getProgress() + OPACITY_MIN, percent -> {
+          if (background) OverlayService.setBgOpacity(this, percent);
+          else OverlayService.setBtnOpacity(this, percent);
+          if (OverlayService.instance != null) OverlayService.instance.applyOpacity();
+          slider.setProgress(percent - OPACITY_MIN);
+          valueLabel.setText(percent + "%");
+        })); // 숫자를 누르면 직접 입력한다
     return line;
   }
 
@@ -654,6 +667,101 @@ public class MainActivity extends Activity implements LocationListener {
   private boolean songAccessOn() {
     String enabled = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
     return enabled != null && enabled.contains(getPackageName());
+  }
+
+  // 조작이 없을 때 패널이 접히기까지의 시간(초)
+  private LinearLayout collapseRow() {
+    LinearLayout line = new LinearLayout(this);
+    line.setGravity(Gravity.CENTER_VERTICAL);
+    line.setMinimumHeight(Ui.dp(this, 52));
+    int side = Ui.dp(this, 16);
+    line.setPadding(side, 0, side, 0);
+    line.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+    TextView valueLabel = text("", 14, cMuted, false);
+    SeekBar slider = new SeekBar(this);
+    slider.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+    slider.setMax(COLLAPSE_MAX_SEC - COLLAPSE_MIN_SEC);
+    slider.setProgress(OverlayService.collapseSec(this) - COLLAPSE_MIN_SEC);
+    slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+      @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+        OverlayService.setCollapseSec(MainActivity.this, progress + COLLAPSE_MIN_SEC);
+        valueLabel.setText(progress + COLLAPSE_MIN_SEC + "초");
+      }
+      @Override public void onStartTrackingTouch(SeekBar s) {}
+      @Override public void onStopTrackingTouch(SeekBar s) {}
+    });
+    line.addView(text("자동 접기", 17, cText, false), new LinearLayout.LayoutParams(Ui.dp(this, 120), -2));
+    line.addView(slider);
+    line.addView(valueLabel, new LinearLayout.LayoutParams(Ui.dp(this, 56), -2));
+    valueLabel.setText(OverlayService.collapseSec(this) + "초");
+    valueLabel.setOnClickListener(v -> askNumber("자동 접기 시간", "초", COLLAPSE_MIN_SEC, COLLAPSE_MAX_SEC,
+        OverlayService.collapseSec(this), sec -> {
+          OverlayService.setCollapseSec(this, sec);
+          slider.setProgress(sec - COLLAPSE_MIN_SEC);
+          valueLabel.setText(sec + "초");
+        })); // 숫자를 누르면 직접 입력한다
+    return line;
+  }
+
+  private void askNumber(String title, String unit, int min, int max, int current, IntConsumer onApply) {
+    String range = min + "~" + max + unit;
+    EditText input = new EditText(this);
+    input.setInputType(InputType.TYPE_CLASS_NUMBER);
+    input.setBackground(Ui.roundBg(this, cBg, 12));
+    input.setTextColor(cText);
+    input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+    input.setGravity(Gravity.CENTER);
+    input.setSelectAllOnFocus(true);
+    int pad = Ui.dp(this, 14);
+    input.setPadding(pad, pad, pad, pad);
+    input.setText(String.valueOf(current));
+
+    TextView hint = text(range + " 사이로 입력", 13, cMuted, false);
+    hint.setGravity(Gravity.CENTER);
+    LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
+    hintParams.topMargin = Ui.dp(this, 8);
+
+    LinearLayout body = new LinearLayout(this);
+    body.setOrientation(LinearLayout.VERTICAL);
+    int margin = Ui.dp(this, 20);
+    body.setPadding(margin, Ui.dp(this, 8), margin, 0);
+    body.addView(input, new LinearLayout.LayoutParams(-1, -2));
+    body.addView(hint, hintParams);
+
+    AlertDialog dialog = new AlertDialog.Builder(this, R.style.AppDialog)
+        .setTitle(title)
+        .setView(body)
+        .setNegativeButton("취소", null)
+        .setPositiveButton("확인", null) // 아래에서 직접 연결해 범위가 틀리면 닫지 않는다
+        .create();
+    dialog.show();
+    styleDialogButton(dialog.getButton(AlertDialog.BUTTON_POSITIVE), cAccent(), true);
+    styleDialogButton(dialog.getButton(AlertDialog.BUTTON_NEGATIVE), cMuted, false);
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+      Integer value = parseInRange(input.getText().toString(), min, max);
+      if (value == null) {
+        hint.setText(range + " 사이 숫자만 입력할 수 있어요");
+        hint.setTextColor(RED);
+        return;
+      }
+      onApply.accept(value);
+      dialog.dismiss();
+    });
+  }
+
+  // 범위 밖이거나 숫자가 아니면 null
+  private static Integer parseInRange(String text, int min, int max) {
+    try {
+      int value = Integer.parseInt(text.trim());
+      return value < min || value > max ? null : value;
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  private void styleDialogButton(Button button, int color, boolean bold) {
+    button.setTextColor(color);
+    button.setTypeface(null, bold ? Typeface.BOLD : Typeface.NORMAL);
   }
 
   private void startRemote() {
